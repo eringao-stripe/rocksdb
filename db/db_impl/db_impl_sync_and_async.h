@@ -821,20 +821,26 @@ DEFINE_SYNC_AND_ASYNC(void, DBImpl::MultiGetCommon)
   autovector<ColumnFamilySuperVersionPair, MultiGetContext::MAX_BATCH_SIZE>
       cf_sv_pairs;
   size_t cf_start = 0;
-  ColumnFamilyHandle* cf = sorted_keys[0]->column_family;
+  ColumnFamilyHandle* last_handle = sorted_keys[0]->column_family;
+  cf_sv_pairs.emplace_back(last_handle, nullptr);
 
-  for (size_t i = 0; i < num_keys; ++i) {
-    KeyContext* key_ctx = sorted_keys[i];
-    if (key_ctx->column_family != cf) {
-      key_range_per_cf.emplace_back(cf_start, i - cf_start);
-      cf_sv_pairs.emplace_back(cf, nullptr);
-      cf_start = i;
-      cf = key_ctx->column_family;
+  for (size_t i = 1; i < num_keys; ++i) {
+    ColumnFamilyHandle* handle = sorted_keys[i]->column_family;
+    if (handle == last_handle) {
+      continue;
     }
+    // Different handles for the same column family share one range and one
+    // read view.
+    if (static_cast_with_check<ColumnFamilyHandleImpl>(handle)->cfd() !=
+        cf_sv_pairs.back().cfd) {
+      key_range_per_cf.emplace_back(cf_start, i - cf_start);
+      cf_sv_pairs.emplace_back(handle, nullptr);
+      cf_start = i;
+    }
+    last_handle = handle;
   }
 
   key_range_per_cf.emplace_back(cf_start, num_keys - cf_start);
-  cf_sv_pairs.emplace_back(cf, nullptr);
 
   SequenceNumber consistent_seqnum = kMaxSequenceNumber;
   bool sv_from_thread_local = false;

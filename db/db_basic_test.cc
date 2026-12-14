@@ -4007,6 +4007,40 @@ TEST_P(DBMultiGetTestWithParam, MultiGetMultiCFUnsorted) {
   ASSERT_EQ(values[2], "def");
 }
 
+TEST_F(DBBasicTest, MultiGetWithAliasedColumnFamilyHandles) {
+  CreateAndReopenWithCF({"other"}, CurrentOptions());
+  ColumnFamilyHandle* default_handle = db_->DefaultColumnFamily();
+  ASSERT_NE(handles_[0], default_handle);
+  ASSERT_EQ(handles_[0]->GetID(), default_handle->GetID());
+
+  ASSERT_OK(Put(0, "a", "default a"));
+  ASSERT_OK(Flush(0));
+  ASSERT_OK(Put(0, "b", "default b"));
+  ASSERT_OK(Put(1, "a", "other a"));
+
+  constexpr size_t kNumKeys = 3;
+  ColumnFamilyHandle* cfs[kNumKeys] = {handles_[0], default_handle,
+                                       handles_[1]};
+  Slice keys[kNumKeys] = {"a", "b", "a"};
+  const char* expected[kNumKeys] = {"default a", "default b", "other a"};
+  for (bool sorted_input : {true, false}) {
+    PinnableSlice values[kNumKeys];
+    Status statuses[kNumKeys];
+    db_->MultiGet(ReadOptions(), kNumKeys, cfs, keys, values, statuses,
+                  sorted_input);
+    for (size_t i = 0; i < kNumKeys; ++i) {
+      ASSERT_OK(statuses[i]);
+      ASSERT_EQ(expected[i], values[i].ToString());
+    }
+    if (sorted_input) {
+      // Interleave the two families for the unsorted pass.
+      std::swap(cfs[1], cfs[2]);
+      std::swap(keys[1], keys[2]);
+      std::swap(expected[1], expected[2]);
+    }
+  }
+}
+
 TEST_P(DBMultiGetTestWithParam, MultiGetBatchedSimpleUnsorted) {
 #ifndef USE_COROUTINES
   if (std::get<1>(GetParam())) {

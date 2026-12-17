@@ -3374,6 +3374,31 @@ TEST_F(DBBasicTest, MultiGetSimple) {
   } while (ChangeCompactOptions());
 }
 
+TEST_F(DBBasicTest, MultiGetDistinctHandlesForSameColumnFamily) {
+  CreateAndReopenWithCF({"other"}, CurrentOptions());
+  ColumnFamilyHandle* default_handle = db_->DefaultColumnFamily();
+  ASSERT_NE(handles_[0], default_handle);
+  ASSERT_EQ(handles_[0]->GetID(), default_handle->GetID());
+
+  ASSERT_OK(Put(0, "a", "default-a"));
+  ASSERT_OK(Put(0, "b", "default-b"));
+  ASSERT_OK(Put(0, "c", "default-c"));
+  ASSERT_OK(Put(1, "b", "other-b"));
+
+  const std::vector<Slice> keys{"c", "b", "b", "a"};
+  const std::vector<ColumnFamilyHandle*> cfs{handles_[0], handles_[1],
+                                             default_handle, handles_[0]};
+  std::vector<std::string> values;
+  std::vector<Status> statuses =
+      db_->MultiGet(ReadOptions(), cfs, keys, &values);
+  for (const Status& status : statuses) {
+    ASSERT_OK(status);
+  }
+  const std::vector<std::string> expected{"default-c", "other-b", "default-b",
+                                          "default-a"};
+  ASSERT_EQ(values, expected);
+}
+
 TEST_F(DBBasicTest, MultiGetNewerVersionPresent) {
   // A mixed MultiGet batch reports newer writes independently for each key in
   // input order.
